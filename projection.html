@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>投影 · 夜底 → 纸白 · 灯面九档</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: rgb(16, 24, 64);
+    overflow: hidden;
+    font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #stage { position: fixed; inset: 0; display: flex; }
+  .band {
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    transition: background-color 800ms linear;
+  }
+  .tag {
+    margin-bottom: 5vh;
+    text-align: center;
+    font-size: clamp(9px, 1.05vw, 13px);
+    line-height: 2.1;
+    letter-spacing: .14em;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 1.4s ease;
+  }
+  body.done .tag { opacity: 1; }
+  .tag .frac { font-size: 1.2em; }
+  .tag .even { opacity: .45; font-size: .86em; }
+  #glow {
+    position: fixed;
+    top: 0; bottom: 0; left: 0;
+    width: 16vw;
+    transform: translateX(-16vw);
+    pointer-events: none;
+    background: linear-gradient(90deg,
+      rgba(255, 214, 150, 0) 0%,
+      rgba(255, 214, 150, .07) 55%,
+      rgba(255, 226, 175, .22) 92%,
+      rgba(255, 238, 200, .5) 100%);
+    transition: transform 6400ms linear, opacity 1.4s ease;
+  }
+  body.done #glow { opacity: 0; }
+  .cap {
+    position: fixed;
+    top: 4.5vh;
+    font-size: 11px;
+    letter-spacing: .32em;
+    color: transparent;
+    transition: color 1.8s ease;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  #capL { left: 4vw; }
+  #capR { right: 4vw; }
+  body.done #capL { color: rgba(246, 236, 214, .55); }
+  body.done #capR { color: rgba(30, 34, 54, .5); }
+  .cut .tag, .cut .cap, .cut #glow { transition: none !important; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="glow"></div>
+<div class="cap" id="capL">夜底 16·24·64</div>
+<div class="cap" id="capR">投影收到 240·200·96 停住 · 点击重映</div>
+<script src="./node_modules/d3-color/dist/d3-color.min.js"></script>
+<script src="./dist/booth-rise-lab.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var NIGHT = "rgb(16, 24, 64)";
+  var PAPER = "rgb(240, 200, 96)";
+  var STEP = 800; // 每档 800 毫秒，八步从夜底走到纸白
+  var FRAC = ["0", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞", "1"];
+
+  // 灯面：gamma(2.2)，在线性光空间混合；匀速：默认 gamma(1)
+  var lamp = d3.interpolateRgb.gamma(2.2)(NIGHT, PAPER);
+  var even = d3.interpolateRgb(NIGHT, PAPER);
+
+  function rgbOf(s) {
+    var m = s.match(/[\d.]+/g).slice(0, 3);
+    return [Math.round(+m[0]), Math.round(+m[1]), Math.round(+m[2])];
+  }
+  function css(c) { return "rgb(" + c[0] + ", " + c[1] + ", " + c[2] + ")"; }
+
+  var stage = document.getElementById("stage");
+  var glow = document.getElementById("glow");
+  var bands = [];
+
+  for (var k = 0; k <= 8; k++) {
+    var L = rgbOf(lamp(k / 8));
+    var E = rgbOf(even(k / 8));
+
+    var band = document.createElement("div");
+    band.className = "band";
+    band.style.backgroundColor = NIGHT;
+
+    var tag = document.createElement("div");
+    tag.className = "tag";
+    var html = '<div class="frac">' + FRAC[k] + "</div><div>" + L.join("·") + "</div>";
+    if (k > 0 && k < 8) html += '<div class="even">匀速 ' + E.join("·") + "</div>";
+    tag.innerHTML = html;
+
+    var lum = 0.2126 * L[0] + 0.7152 * L[1] + 0.0722 * L[2];
+    tag.style.color = lum > 150 ? "rgba(26, 30, 50, .72)" : "rgba(246, 236, 214, .85)";
+
+    band.appendChild(tag);
+    stage.appendChild(band);
+    bands.push({ el: band, css: css(L) });
+  }
+
+  var timers = [];
+
+  function project() {
+    timers.forEach(clearTimeout);
+    timers = [];
+
+    // 瞬间复位：九档回到夜底，灯退回幕左
+    document.body.classList.add("cut");
+    document.body.classList.remove("done");
+    bands.forEach(function (b) {
+      b.el.style.transition = "none";
+      b.el.style.backgroundColor = NIGHT;
+    });
+    glow.style.transition = "none";
+    glow.style.transform = "translateX(-16vw)";
+    void document.body.offsetWidth; // 强制回流，让复位立即生效
+    bands.forEach(function (b) { b.el.style.transition = ""; });
+    glow.style.transition = "";
+    document.body.classList.remove("cut");
+
+    // 灯面扫过：每到一档，那一格从夜底烧到自己的灯面色
+    glow.style.transform = "translateX(84vw)";
+    for (var k = 1; k <= 8; k++) {
+      (function (b, delay) {
+        timers.push(setTimeout(function () {
+          b.el.style.backgroundColor = b.css;
+        }, delay));
+      })(bands[k], (k - 1) * STEP);
+    }
+    // 投影收到 240·200·96 停住：九档同时留在幕上
+    timers.push(setTimeout(function () {
+      document.body.classList.add("done");
+    }, 8 * STEP + 150));
+  }
+
+  document.addEventListener("click", project);
+  setTimeout(project, 600);
+})();
+</script>
+</body>
+</html>
